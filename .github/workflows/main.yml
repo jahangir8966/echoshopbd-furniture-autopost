@@ -1,15 +1,6 @@
 name: EchoShopBD Daily 7 Furniture Posts
 
 on:
-  schedule:
-    # বাংলাদেশ সময় (GMT+6) অনুযায়ী সকাল ৯টা থেকে রাত ১০:৩০ এর মধ্যে ৭টি পোস্ট:
-    - cron: '17 3 * * *'   # সকাল ৯:১৭
-    - cron: '43 5 * * *'   # সকাল ১১:৪৩
-    - cron: '11 8 * * *'   # দুপুর ২:১১
-    - cron: '37 10 * * *'  # বিকেল ৪:৩৭
-    - cron: '19 12 * * *'  # সন্ধ্যা ৬:১৯
-    - cron: '47 14 * * *'  # রাত ৮:৪৭
-    - cron: '23 16 * * *'  # রাত ১০:২৩
   workflow_dispatch:
 
 permissions:
