@@ -8,10 +8,10 @@ import requests
 # ওয়েবসাইটের শুধুমাত্র WooCommerce প্রোডাক্ট API (ব্লগ পোস্ট আসবে না)
 BASE_API_URL = "https://echoshopbd.com/wp-json/wc/store/v1/products"
 
-# গিটহাব সিক্রেটস থেকে প্রয়োজনীয় কী নেওয়া হবে
-FB_PAGE_ID = os.environ.get("FB_PAGE_ID")
-FB_ACCESS_TOKEN = os.environ.get("FB_ACCESS_TOKEN")
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+# সব গোপন তথ্য শুধুমাত্র GitHub Secrets (Environment Variables) থেকে নেওয়া হবে
+FB_PAGE_ID = os.environ.get("FB_PAGE_ID", "").strip()
+FB_ACCESS_TOKEN = os.environ.get("FB_ACCESS_TOKEN", "").strip()
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 
 # ব্যবহৃত Gemini মডেল
 GEMINI_MODEL = "gemini-3.1-flash-lite"
@@ -65,7 +65,6 @@ def load_history():
         try:
             data = json.load(f)
             if isinstance(data, list):
-                # আগের ভার্সনের ফাইল ফরম্যাট অটোমেটিক নতুন ফরম্যাটে রূপান্তর হবে
                 return {"posted_ids": data, "last_styles": [], "recent_openers": []}
             if isinstance(data, dict):
                 return {
@@ -132,7 +131,7 @@ def fetch_all_instock_products():
 
 
 def generate_caption_with_gemini(product, style_index, recent_openers):
-    """Gemini 3.1 API ব্যবহার করে প্রতিবার আলাদা কাঠামো ও স্বাতন্ত্র্য ভঙ্গিতে পোস্ট তৈরি করে"""
+    """Gemini API ব্যবহার করে প্রতিবার আলাদা কাঠামো ও স্বাতন্ত্র্য ভঙ্গিতে পোস্ট তৈরি করে"""
     if not GEMINI_API_KEY:
         return None
 
@@ -189,7 +188,12 @@ def generate_caption_with_gemini(product, style_index, recent_openers):
 8. পুরো পোস্টটি শুরু থেকে হ্যাশট্যাগ পর্যন্ত সম্পূর্ণ লিখবেন, কোনোভাবেই মাঝপথে থেমে যাবেন না।
 """
 
-    api_url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
+    # পাবলিক রিপোর নিরাপত্তার জন্য API Key লিংকের বদলে হেডারে পাঠানো হচ্ছে
+    api_url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+    gemini_headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": GEMINI_API_KEY,
+    }
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -202,10 +206,11 @@ def generate_caption_with_gemini(product, style_index, recent_openers):
     }
 
     try:
-        res = requests.post(api_url, json=payload, timeout=40)
+        res = requests.post(api_url, headers=gemini_headers, json=payload, timeout=40)
         if not res.ok:
-            print(f"Gemini API HTTP {res.status_code}: {res.text}")
-            res.raise_for_status()
+            print(f"Gemini API HTTP {res.status_code}: ব্যাকআপ টেমপ্লেট ব্যবহার করা হচ্ছে।")
+            return None
+
         data = res.json()
         candidate = data["candidates"][0]
         finish_reason = candidate.get("finishReason", "")
@@ -221,8 +226,8 @@ def generate_caption_with_gemini(product, style_index, recent_openers):
 
         text = text.replace("**", "").replace("##", "").replace("__", "").replace("—", ", ")
         return ensure_required_info(text)
-    except Exception as e:
-        print(f"Gemini API error (falling back to templates): {e}")
+    except Exception:
+        print("Gemini API request failed, using fallback template.")
         return None
 
 
@@ -363,18 +368,21 @@ def post_photo_to_facebook(image_url, caption):
             "access_token": FB_ACCESS_TOKEN,
         }
         response = requests.post(fb_url, data=data, files=files, timeout=45)
-        response.raise_for_status()
-        return response.json()
-    except Exception as e:
-        print(f"Direct image upload failed ({e}), trying via image URL...")
-        payload = {
-            "url": image_url,
-            "caption": caption,
-            "access_token": FB_ACCESS_TOKEN,
-        }
-        response = requests.post(fb_url, data=payload, timeout=45)
-        response.raise_for_status()
-        return response.json()
+        if response.ok:
+            return response.json()
+        print(f"Direct upload returned HTTP {response.status_code}, trying URL method...")
+    except Exception:
+        print("Direct image upload failed, trying URL method...")
+
+    payload = {
+        "url": image_url,
+        "caption": caption,
+        "access_token": FB_ACCESS_TOKEN,
+    }
+    response = requests.post(fb_url, data=payload, timeout=45)
+    if not response.ok:
+        raise RuntimeError(f"Facebook post failed with HTTP {response.status_code}")
+    return response.json()
 
 
 def main():
@@ -402,7 +410,6 @@ def main():
     product = random.choice(available_products)
     image_url = product["images"][0]["src"]
 
-    # আগের ৫টি পোস্টে ব্যবহৃত হয়নি এমন নতুন স্টাইল বাছাই
     style_index = pick_unique_style(last_styles, total_styles=10)
 
     caption = generate_caption_with_gemini(product, style_index, recent_openers)
@@ -412,13 +419,10 @@ def main():
     print("\n--- নির্বাচিত প্রোডাক্ট ---")
     print("নাম:", clean_text(product.get("name", "")))
     print("স্টাইল নম্বর:", style_index + 1)
-    print("ছবি:", image_url)
-    print("\n--- তৈরি করা পোস্ট ---\n")
-    print(caption)
 
     if FB_PAGE_ID and FB_ACCESS_TOKEN:
         result = post_photo_to_facebook(image_url, caption)
-        print("\nফেসবুক পোস্ট সফল হয়েছে:", result)
+        print("ফেসবুক পোস্ট সফল হয়েছে! Post ID:", result.get("post_id") or result.get("id"))
 
         first_line = next((line.strip() for line in caption.splitlines() if line.strip()), "")
         posted_ids.append(product["id"])
@@ -431,7 +435,7 @@ def main():
         history["recent_openers"] = recent_openers
         save_history(history)
     else:
-        print("\nসতর্কতা: FB_PAGE_ID বা FB_ACCESS_TOKEN পাওয়া যায়নি, তাই পোস্ট করা হয়নি।")
+        print("সতর্কতা: FB_PAGE_ID বা FB_ACCESS_TOKEN সেট করা নেই, তাই পোস্ট করা হয়নি।")
 
 
 if __name__ == "__main__":
