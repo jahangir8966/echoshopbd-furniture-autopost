@@ -9,6 +9,7 @@ permissions:
 jobs:
   auto-post-furniture:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -19,7 +20,7 @@ jobs:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: pip install requests
+        run: pip install --quiet requests
 
       - name: Run Auto Post Script
         env:
